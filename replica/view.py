@@ -40,10 +40,20 @@ class View:
           session TEXT NOT NULL,data TEXT);
         CREATE INDEX IF NOT EXISTS journal_key ON journal(key,seq);
         CREATE INDEX IF NOT EXISTS journal_session ON journal(session,seq);
-        CREATE INDEX IF NOT EXISTS journal_directory ON journal(seq,key,kind)
-          WHERE kind IN ('thread','host');
-        DROP INDEX IF EXISTS journal_kind;
         """)
+        if not self.has_directory_journal():
+            self.db.execute("BEGIN IMMEDIATE")
+            with self.db:
+                self.db.execute("CREATE TABLE IF NOT EXISTS directory_journal(seq INTEGER PRIMARY KEY,key TEXT NOT NULL)")
+                # The old kind index can backfill directory entries without scanning the body rows.
+                self.db.execute("""INSERT OR IGNORE INTO directory_journal
+                    SELECT seq,key FROM journal WHERE kind IN ('thread','host')""")
+                self.db.execute("""CREATE TRIGGER IF NOT EXISTS append_directory_change
+                    AFTER INSERT ON journal WHEN NEW.kind IN ('thread','host')
+                    BEGIN INSERT INTO directory_journal VALUES (NEW.seq,NEW.key); END""")
+
+    def has_directory_journal(self):
+        return self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='directory_journal'").fetchone() is not None
 
     def close(self):
         self.db.close()
@@ -69,8 +79,10 @@ class View:
         self.db.execute("BEGIN")
         try:
             maximum = self.seq() if snapshot is None else min(snapshot, self.seq())
-            bounds = "FROM journal j WHERE j.seq>? AND j.seq<=?"
-            if scope == "directory":
+            directory = scope == "directory" and self.has_directory_journal()
+            source = "directory_journal" if directory else "journal"
+            bounds = f"FROM {source} j WHERE j.seq>? AND j.seq<=?"
+            if scope == "directory" and not directory:
                 bounds += " AND j.kind IN ('thread','host')"
             if snapshot is not None:
                 bounds += " AND j.seq=(SELECT max(p.seq) FROM journal p WHERE p.key=j.key AND p.seq<=?)"

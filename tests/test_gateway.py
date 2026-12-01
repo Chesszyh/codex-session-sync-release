@@ -225,6 +225,24 @@ class GatewayTests(unittest.TestCase):
         status, _, _ = self.get("/api/snapshot?scope=invalid", "identity")
         self.assertEqual(status, 400)
 
+    def test_directory_journal_backfills_an_existing_archive(self):
+        self.reading_fixture()
+        view = View(self.root)
+        self.addCleanup(view.close)
+        with view.db:
+            view.db.execute("DROP TRIGGER append_directory_change")
+            view.db.execute("DROP TABLE directory_journal")
+            view.db.execute("CREATE INDEX journal_kind ON journal(kind,seq)")
+        before = view.feed(snapshot=view.seq(), scope="directory")
+        migrated = View(self.root)
+        self.addCleanup(migrated.close)
+        self.assertEqual(migrated.feed(snapshot=migrated.seq(), scope="directory"), before)
+        self.assertEqual(migrated.db.execute("SELECT count(*) FROM directory_journal").fetchone()[0], 1)
+        with migrated.db:
+            migrated.delete_entity("thread")
+        after = migrated.feed(after=int(before["seq"]), scope="directory")
+        self.assertIsNone(after["changes"][0]["data"])
+
     def test_directory_snapshot_pages_keep_the_original_watermark(self):
         view = View(self.root)
         with view.db:
