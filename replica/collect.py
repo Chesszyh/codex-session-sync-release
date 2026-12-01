@@ -1,5 +1,6 @@
 """Full census plus resumable raw capture over local files or SSH."""
 import base64
+from contextlib import suppress
 import datetime
 import json
 from pathlib import Path
@@ -80,7 +81,8 @@ class SourceClient:
 
     def close(self):
         if self.process:
-            self.process.stdin.close()
+            with suppress(BrokenPipeError):
+                self.process.stdin.close()
             self.process.stdout.close()
             try:
                 self.process.wait(timeout=3)

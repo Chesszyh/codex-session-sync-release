@@ -120,10 +120,17 @@ server.serve_forever()
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
+    const snapshots = [];
+    page.on("request", r => {
+      const u = new URL(r.url());
+      if (u.pathname === "/api/snapshot") snapshots.push(u.searchParams.get("scope"));
+    });
     const second = page.waitForRequest(r => { const u = new URL(r.url()); return u.pathname === "/api/snapshot" && Number(u.searchParams.get("after")) >= 100 && !u.searchParams.has("scope"); });
     await page.goto(url);
     await expect(page.getByLabel("同步方式")).toHaveValue("full");
     await second;
+    assert.equal(snapshots[0], "directory");
+    await expect(page.locator(".sidebar-tree__session")).toHaveCount(3);
     await page.getByLabel("同步方式").selectOption("demand");
     await expect(page.locator("#connection")).toHaveText("目录已更新", { timeout: 5000 });
     const cursor = await page.evaluate(async () => {

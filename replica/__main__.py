@@ -120,8 +120,10 @@ def main():
                     report = collect(store, client, source["host"], source["home"], source["sqlite_home"])
                     print(json.dumps({"host": source["host"], "complete": report["complete"], "read_bytes": report["read_bytes"], "errors": len(report["errors"]), "dependency_issues": len(report["dependencies"]["issues"]) if "dependencies" in report else None, "seq": report["seq"]}), flush=True)
                 finally:
-                    client.close()
-                    store.close()
+                    try:
+                        client.close()
+                    finally:
+                        store.close()
             deadline = time.monotonic() + args.interval
             while running and time.monotonic() < deadline:
                 time.sleep(min(1, max(0, deadline-time.monotonic())))

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { openCache, byKind, searchItems, synchronize } from "./cache.js";
+import { openCache, byKind, progress, searchItems, synchronize } from "./cache.js";
 import { syncLive } from "./live.js";
 import { initialMode, searchReadPages } from "./reading.js";
 import { readableThreads, sessionInfo } from "./trace.js";
@@ -82,6 +82,7 @@ function App() {
     let stopped = false,
       refreshTimer: ReturnType<typeof setTimeout> | undefined;
     let historyTimer: ReturnType<typeof setTimeout>, liveTimer: ReturnType<typeof setTimeout>;
+    let bootstrapDirectory = mode === "full";
     async function refresh() {
       const [saved, live, sources, hosts, liveItems] = await Promise.all([
         byKind(db, "thread"),
@@ -122,6 +123,13 @@ function App() {
     }
     async function tick() {
       try {
+        if (bootstrapDirectory) {
+          if ((await progress(db)).phase === "snapshot") {
+            await synchronize(db, () => {}, { scope: "directory", signal: controller.signal });
+            await refresh();
+          }
+          bootstrapDirectory = false;
+        }
         await synchronize(
           db,
           (value: { state: string; phase: string; received: number; changed: number }) => {

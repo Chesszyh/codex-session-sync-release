@@ -1,8 +1,8 @@
 {
   "project": "codex-trace",
   "repository": "https://github.com/PixelPaw-Labs/codex-trace.git",
-  "revision": "822f316c6f692deb2af509be7665204eab7686e8",
-  "version": "0.6.0",
+  "revision": "b32b3e760d0ee4e29d2bafbd8a98043ece99003a",
+  "version": "0.7.1",
   "license": "MIT",
   "files": [
     "LICENSE",
@@ -26,7 +26,7 @@
   ],
   "adaptations": [
     "Archive session identity and labels",
-    "Ordered complete record timeline and provenance slots",
+    "Ordered complete record timeline with local user and reasoning rendering in TurnDetail and provenance slots",
     "Archive-only inline media",
     "Sidebar scroll helper inlined"
   ],

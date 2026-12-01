@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { toTurn, toTool, sessionInfo, recordId, itemText, readableThreads } from '../src/trace.js';
+import { toTurn, toTool, sessionInfo, recordId, itemText, readableThreads, indexFromPreviews } from '../src/trace.js';
 
 const row = (position, item) => ({ turn: 'turn', position, item, text: item.text || '', source: { generation: 'prefix', start: '100', end: '200' } });
 test('notification-only user messages and readable reasoning retain their text', () => {
@@ -23,6 +23,18 @@ test('projection retains every message and tool at its original position without
   assert.equal(turn.status, 'complete');
   assert.equal(turn.duration_ms, 0);
 });
+test('turn previews keep steering prompts in order and count image-only prompts', () => {
+  const prompt = (position, text, imageCount = 0) => ({
+    turn: 'turn', position, text, item: { type: 'userMessage' }, imageCount,
+  });
+  const { summaries: [summary] } = indexFromPreviews({
+    turns: [{ id: 'turn' }], previews: [prompt(5, '', 1), prompt(3, 'Steer'), prompt(0, 'Ask')],
+  });
+  assert.deepEqual(summary.user_messages.map(m => [m.text, m.image_count]), [
+    ['Ask', 0], ['Steer', 0], ['', 1],
+  ]);
+});
+
 test('unmapped and legacy records stay inspectable without being mislabeled as official messages', () => {
   for (const item of [{ type: 'newFutureType', id: 'future', payload: { value: 42 } }, { type: 'rawResponse', id: 'raw', record: { type: 'function_call', arguments: 'source' } }]) {
     const tool = toTool(row(0, item));

@@ -31,12 +31,14 @@ test('trace keeps old caches, virtualizes long histories, pages ordered records 
     const snapshotGate = new Promise(resolve => { releaseSnapshot = resolve; });
     let snapshotPages = 0;
     await page.route('**/api/snapshot?**', async route => {
-      if (++snapshotPages === 2) await snapshotGate;
+      const scope = new URL(route.request().url()).searchParams.get('scope');
+      if (scope !== 'directory' && ++snapshotPages === 2) await snapshotGate;
       await route.continue();
     });
     try {
       await page.goto(url);
       await expect(page.locator('#connection')).toHaveText('保存初始副本 · 本次已保存 100 条');
+      await expect(page.locator('.sidebar-tree__session')).toHaveCount(2);
     } finally { releaseSnapshot(); }
     await expect(page.locator('#connection')).toHaveText('副本已同步');
     await page.unroute('**/api/snapshot?**');

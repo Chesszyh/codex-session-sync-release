@@ -195,6 +195,10 @@ class GatewayTests(unittest.TestCase):
             view.set_entity("thread", "thread", "session", {"id": "session", "title": "目录"})
             view.set_entity("turn", "turn", "session", {"id": "turn", "status": "completed"})
             view.set_entity("other", "item", "other", {"position": 0, "turn": "turn", "text": "UNOPENED_BODY"})
+            view.set_entity("image", "item", "session", {
+                "position": 0, "turn": "image-turn", "text": "",
+                "item": {"type": "userMessage", "id": "image", "content": [{"type": "image", "url": "IMAGE_BODY"}]},
+            })
             for i in range(65):
                 view.set_entity("row-" + str(i), "item", "session", {
                     "position": i, "turn": "turn", "item": {"type": "agentMessage", "id": str(i)},
@@ -221,12 +225,36 @@ class GatewayTests(unittest.TestCase):
         status, _, _ = self.get("/api/snapshot?scope=invalid", "identity")
         self.assertEqual(status, 400)
 
+    def test_directory_snapshot_pages_keep_the_original_watermark(self):
+        view = View(self.root)
+        with view.db:
+            view.set_entity("old-thread", "thread", "one", {"title": "obsolete"})
+            view.set_entity("host", "host", "", {"name": "host"})
+            view.set_entity("new-thread", "thread", "two", {"title": "at snapshot"})
+            view.delete_entity("old-thread")
+        view.close()
+
+        _, _, raw = self.get("/api/snapshot?scope=directory&limit=1", "identity")
+        first = json.loads(raw)
+        self.assertEqual([row["key"] for row in first["changes"]], ["host"])
+        view = View(self.root)
+        with view.db:
+            view.set_entity("new-thread", "thread", "two", {"title": "after snapshot"})
+        view.close()
+
+        _, _, raw = self.get("/api/snapshot?scope=directory&limit=2&after=" + first["cursor"] + "&at=" + first["seq"], "identity")
+        final = json.loads(raw)
+        self.assertEqual([row["data"] for row in final["changes"]], [{"title": "at snapshot"}, None])
+        self.assertTrue(final["done"])
+
     def test_reading_previews_pages_and_version_guard(self):
         self.reading_fixture()
         status, _, raw = self.get("/api/read/index?session=session", "identity")
         self.assertEqual(status, 200)
         index = json.loads(raw)
         self.assertNotIn(b"UNOPENED_BODY", raw)
+        self.assertNotIn(b"IMAGE_BODY", raw)
+        self.assertEqual(next(r for r in index["previews"] if r["turn"] == "image-turn")["imageCount"], 1)
         self.assertLessEqual(max(len(r["text"] or "") for r in index["previews"]), 600)
         _, _, raw = self.get("/api/read/index?session=session&version=" + index["version"], "identity")
         self.assertEqual(json.loads(raw), {"version": index["version"], "unchanged": True})

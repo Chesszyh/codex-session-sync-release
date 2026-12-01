@@ -197,7 +197,7 @@ function summarize(summaries, row) {
     summary = {
       ...blankTurn(row.turn),
       position: row.position,
-      user_message: null,
+      user_messages: [],
       agent_preview: null,
       last_agent_timestamp: null,
       tool_call_count: 0,
@@ -214,12 +214,15 @@ function summarize(summaries, row) {
   summary.position = Math.min(summary.position, row.position);
   summary.items++;
   const i = row.item;
-  if (
-    i.type === "userMessage" &&
-    (summary.userPosition == null || row.position < summary.userPosition)
-  ) {
-    summary.user_message = row.text?.slice(0, 600) || "";
-    summary.userPosition = row.position;
+  if (i.type === "userMessage") {
+    summary.user_messages.push({
+      text: (row.text ?? itemText(i)).slice(0, 600),
+      timestamp: iso(row.startedAtMs),
+      image_count:
+        row.imageCount ??
+        (i.content || []).filter(({ type }) => type === "image" || type === "localImage").length,
+      order: row.position,
+    });
   } else if (i.type === "agentMessage" && row.position > summary.previewPosition) {
     summary.agent_preview = row.text?.slice(0, 600) || "";
     summary.previewPosition = row.position;
@@ -242,6 +245,10 @@ export function indexFromPreviews(data) {
 }
 
 function finishSummaries(summaries, metadata) {
+  for (const summary of summaries.values()) {
+    summary.user_messages.sort((a, b) => a.order - b.order);
+    summary.user_message = summary.user_messages[0]?.text ?? null;
+  }
   for (const [id, meta] of metadata) {
     if (!summaries.has(id))
       summaries.set(id, {

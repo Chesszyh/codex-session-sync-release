@@ -324,6 +324,21 @@ class ArchiveTests(unittest.TestCase):
         self.assertNotEqual(self.generation(host="A"), self.generation(host="B"))
         self.assertEqual(self.store.status()["threads"], 2)
 
+    def test_close_reaps_remote_process_with_a_broken_stdin_pipe(self):
+        client = SourceClient(str(self.home), str(self.home))
+        client.process = subprocess.Popen(
+            [sys.executable, "-c", "pass"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        )
+        client.process.wait(timeout=5)
+        client.process.stdin.write(b'{"method": "census"}\n')
+
+        client.close()
+
+        self.assertTrue(client.process.stdin.closed)
+        self.assertTrue(client.process.stdout.closed)
+        self.assertEqual(client.process.returncode, 0)
+
     def test_source_failure_before_commit_can_resume(self):
         real = self.client.chunks
         def broken(*args, **kwargs):

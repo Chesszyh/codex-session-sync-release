@@ -40,7 +40,9 @@ class View:
           session TEXT NOT NULL,data TEXT);
         CREATE INDEX IF NOT EXISTS journal_key ON journal(key,seq);
         CREATE INDEX IF NOT EXISTS journal_session ON journal(session,seq);
-        CREATE INDEX IF NOT EXISTS journal_kind ON journal(kind,seq);
+        CREATE INDEX IF NOT EXISTS journal_directory ON journal(seq,key,kind)
+          WHERE kind IN ('thread','host');
+        DROP INDEX IF EXISTS journal_kind;
         """)
 
     def close(self):
@@ -67,14 +69,19 @@ class View:
         self.db.execute("BEGIN")
         try:
             maximum = self.seq() if snapshot is None else min(snapshot, self.seq())
-            query = "SELECT j.* FROM journal j WHERE j.seq>? AND j.seq<=?"
+            bounds = "FROM journal j WHERE j.seq>? AND j.seq<=?"
             if scope == "directory":
-                query += " AND j.kind IN ('thread','host')"
+                bounds += " AND j.kind IN ('thread','host')"
             if snapshot is not None:
-                query += " AND j.seq=(SELECT max(p.seq) FROM journal p WHERE p.key=j.key AND p.seq<=?)"
+                bounds += " AND j.seq=(SELECT max(p.seq) FROM journal p WHERE p.key=j.key AND p.seq<=?)"
             args = (after, maximum, maximum, limit) if snapshot is not None else (after, maximum, limit)
+            if scope == "directory":
+                # Choose the bounded page from the directory index before reading payloads.
+                query = f"SELECT * FROM journal WHERE seq IN (SELECT j.seq {bounds} ORDER BY j.seq LIMIT ?) ORDER BY seq"
+            else:
+                query = f"SELECT j.* {bounds} ORDER BY j.seq LIMIT ?"
             rows, size = [], 0
-            for row in self.db.execute(query + " ORDER BY j.seq LIMIT ?", args):
+            for row in self.db.execute(query, args):
                 size += len(row["data"] or "")
                 rows.append(row)
                 if size >= 2 * 1024 * 1024:
@@ -106,10 +113,14 @@ class View:
                 json_extract(data,'$.item.type') AS type,
                 CASE WHEN json_extract(data,'$.item.type') IN ('userMessage','agentMessage')
                   THEN substr(json_extract(data,'$.text'),1,600) ELSE '' END AS text,
-                json_extract(data,'$.startedAtMs') AS startedAtMs
+                json_extract(data,'$.startedAtMs') AS startedAtMs,
+                CASE WHEN json_extract(data,'$.item.type')='userMessage' THEN
+                  (SELECT count(*) FROM json_each(data,'$.item.content')
+                   WHERE json_extract(value,'$.type') IN ('image','localImage'))
+                  ELSE 0 END AS imageCount
                 FROM entities WHERE session=? AND kind='item'""", (session,))
             previews = [{"turn": r["turn"], "position": r["position"], "item": {"type": r["type"]},
-                         "text": r["text"], "startedAtMs": r["startedAtMs"]} for r in rows]
+                         "text": r["text"], "startedAtMs": r["startedAtMs"], "imageCount": r["imageCount"]} for r in rows]
             turns = [json.loads(r[0]) for r in self.db.execute("SELECT data FROM entities WHERE session=? AND kind='turn'", (session,))]
             return {"version": current, "previews": previews, "turns": turns}
         finally:
