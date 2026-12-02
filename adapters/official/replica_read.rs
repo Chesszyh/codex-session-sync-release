@@ -1,8 +1,10 @@
 use codex_app_server_protocol::{ThreadHistoryBuilder, project_rollout_line};
-use codex_rollout::parse_rollout_line_bytes;
+use codex_protocol::protocol::EventMsg;
+use codex_rollout::{RolloutItem, forked_from_ordinal_exclusive, parse_rollout_line_bytes};
 use serde_json::json;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
+use std::path::Path;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().collect();
     let path = args.get(1).ok_or("expected rollout path or - for stdin")?;
@@ -19,6 +21,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut offset = args.get(2).map_or(Ok(0), |v| v.parse::<u64>())?;
     let mut legacy =
         (args.get(3).map(String::as_str) == Some("legacy")).then(ThreadHistoryBuilder::new);
+    let mut fork_prelude = 0;
+    let rollout_path = args
+        .get(4)
+        .map(Path::new)
+        .or_else(|| (path != "-").then(|| Path::new(path)));
     loop {
         bytes.clear();
         let mut len = 0usize;
@@ -69,6 +76,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         match parse_rollout_line_bytes(&bytes) {
             Ok(line) => {
+                // A paginated attached fork hides its inherited history and synthetic mid-turn abort.
+                let attached_boundary = match &line.item {
+                    RolloutItem::SessionMeta(session) if offset == 0 => {
+                        let hides_parent = session.meta.attached_thread
+                            && session.meta.history_base.is_some_and(|base| {
+                                forked_from_ordinal_exclusive(&session.meta, rollout_path)
+                                    .is_some_and(|end| base.end_ordinal_exclusive <= end)
+                            });
+                        fork_prelude = if hides_parent { 3 } else { 0 };
+                        hides_parent
+                    }
+                    RolloutItem::EventMsg(EventMsg::TurnAborted(_)) if fork_prelude > 0 => {
+                        fork_prelude = 0;
+                        true
+                    }
+                    RolloutItem::ResponseItem(_) if fork_prelude > 0 => {
+                        fork_prelude -= 1;
+                        false
+                    }
+                    RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(_))
+                        if fork_prelude > 0 =>
+                    {
+                        fork_prelude -= 1;
+                        false
+                    }
+                    _ => {
+                        fork_prelude = 0;
+                        false
+                    }
+                };
                 let context = if legacy.is_some() {
                     match &line.item {
                         codex_rollout::RolloutItem::ResponseItem(item) => {
@@ -84,12 +121,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     None => project_rollout_line(&line),
                 };
                 let turns: Vec<_> = changes.changed_turns.into_iter().map(|t| json!({"id":t.turn_id,"status":t.status,"error":t.error,"startedAt":t.started_at,"completedAt":t.completed_at,"durationMs":t.duration_ms})).collect();
-                let items: Vec<_> = changes.changed_items.into_iter().map(|i| json!({"turnId":i.turn_id,"item":i.item,"startedAtMs":i.started_at_ms,"completedAtMs":i.completed_at_ms})).collect();
-                writeln!(
-                    output,
-                    "{}",
-                    json!({"kind":"record","start":offset.to_string(),"end":end.to_string(),"ordinal":line.ordinal.map(|v|v.to_string()),"turns":turns,"items":items,"removedTurns":changes.removed_turn_ids,"context":context})
-                )?;
+                let items: Vec<_> = changes.changed_items.into_iter().map(|i| json!({"turnId":i.turn_id,"item":i.item,"startedAtMs":i.item.started_at_ms,"completedAtMs":i.item.completed_at_ms})).collect();
+                let mut record = json!({"kind":"record","start":offset.to_string(),"end":end.to_string(),"ordinal":line.ordinal.map(|v|v.to_string()),"turns":turns,"items":items,"removedTurns":changes.removed_turn_ids,"context":context});
+                if attached_boundary {
+                    record["attachedHistoryBoundary"] = json!(true);
+                }
+                writeln!(output, "{record}")?;
             }
             Err(error) => writeln!(
                 output,

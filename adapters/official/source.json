@@ -1,9 +1,9 @@
 {
   "repository": "openai/codex",
-  "revision": "30c1058df67d3d28000cddb6faa8e80d9a9143e9",
-  "rust_toolchain": "1.95.0",
-  "tested_runtime": "codex-cli 0.163.0",
+  "revision": "3d86e43b075adeba2193ec5c22ac92f55afd82e6",
+  "rust_toolchain": "1.99.1",
+  "tested_runtime": "codex-cli 0.172.0",
   "restore_tested_runtimes": [
-    "codex-cli 0.163.0"
+    "codex-cli 0.172.0"
   ]
 }

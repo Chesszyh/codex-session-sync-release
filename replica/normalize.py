@@ -22,7 +22,7 @@ def archived_chunks(archive, manifest, start, end):
 
 def decode(archive, manifest, start, decoder):
     mode = manifest["history_mode"] or "legacy"
-    process = subprocess.Popen([str(decoder), "-", str(start), mode], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    process = subprocess.Popen([str(decoder), "-", str(start), mode, manifest["path"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     errors = []
     def write():
         try:

@@ -73,6 +73,8 @@ def verify_native(output, binary, page_size=50):
                 thread = response["result"]["thread"]
                 if Path(thread["path"]) != Path(plan["threads"][0]["path"]):
                     raise RuntimeError("official read selected a different history head")
+                if thread.get("attachedToThreadId") != plan["threads"][0]["metadata"].get("attached_thread_parent_id"):
+                    raise RuntimeError("official read returned a different attached thread parent")
                 turns = list(pages(client, "thread/turns/list", {"threadId": thread_id, "itemsView": "notLoaded", "limit": page_size, "sortDirection": "asc"}))
                 expected_rows = iter(expected.execute("SELECT turn,id,item FROM items ORDER BY position"))
                 for entry in pages(client, "thread/items/list", {"threadId": thread_id, "limit": page_size, "sortDirection": "asc"}):
@@ -89,6 +91,9 @@ def verify_native(output, binary, page_size=50):
                     raise RuntimeError("official history differs from the projected turn inventory")
                 for turn in turns:
                     wanted = json.loads(expected.execute("SELECT data FROM turns WHERE id=?", (turn["id"],)).fetchone()[0])
+                    # App-server presents an unfinished turn as interrupted when the thread is unloaded.
+                    if wanted["status"] == "inProgress":
+                        wanted["status"] = "interrupted"
                     if any(turn.get(field) != value for field, value in wanted.items()):
                         raise RuntimeError("official turn state differs from the archived projection")
                 if list(pages(client, "thread/loaded/list", {"limit": 100})):

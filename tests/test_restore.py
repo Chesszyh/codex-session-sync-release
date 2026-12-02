@@ -84,6 +84,13 @@ class RestorePlanTests(RestoreFixture, unittest.TestCase):
         self.assertEqual(metadata["creator_user_id"], "fixture-user")
         self.assertEqual(metadata["creator_account_id"], "fixture-account")
 
+    def test_pre_attachment_schema_retains_creator_fields(self):
+        self.db.execute("ALTER TABLE threads DROP COLUMN attached_thread_parent_id")
+        self.db.execute("UPDATE threads SET creator_user_id='fixture-user'")
+        metadata = self.plan()["metadata"]
+        self.assertEqual(metadata["creator_user_id"], "fixture-user")
+        self.assertNotIn("attached_thread_parent_id", metadata)
+
     def test_session_index_name_becomes_the_restored_native_name(self):
         (self.home / "session_index.jsonl").write_text(json.dumps({"id": THREAD, "thread_name": "indexed name"}) + "\n")
         metadata = self.plan()["metadata"]
@@ -91,7 +98,7 @@ class RestorePlanTests(RestoreFixture, unittest.TestCase):
         self.assertNotIn("thread_name", metadata)
 
     def test_pre_identity_schema_is_supported_but_unknown_columns_are_refused(self):
-        for field in ("creator_user_id", "creator_account_id"):
+        for field in ("attached_thread_parent_id", "creator_user_id", "creator_account_id"):
             self.db.execute('ALTER TABLE threads DROP COLUMN "' + field + '"')
         self.assertNotIn("creator_user_id", self.plan()["metadata"])
         self.db.execute("ALTER TABLE threads ADD COLUMN future_field TEXT")
@@ -115,16 +122,35 @@ class RestoreTests(RestoreFixture, unittest.TestCase):
         self.assertTrue(result["raw_unchanged"])
         self.assertEqual(result["items"], 4)
         self.assertEqual(result["loaded_threads"], 0)
-        self.assertEqual(result["metadata_fields_verified"], 40)
+        self.assertEqual(result["metadata_fields_verified"], 41)
         self.assertTrue(verify_native(self.root / "restored", BINARY.resolve(), 1)["read_verified"])
         for file in (self.root / "restored").rglob("*"):
             if file.is_file():
                 self.assertEqual(file.stat().st_mode & 0o777, 0o600, str(file.relative_to(self.root)))
 
+    def test_attached_thread_keeps_parent_without_showing_inherited_items(self):
+        parent = self.write_rollout(PARENT, [meta("paginated", PARENT)] + self.items, identity=PARENT)
+        base = {"thread_id": PARENT, "end_byte_offset": parent.stat().st_size, "end_ordinal_exclusive": 5}
+        child = meta("paginated", history_base=base)
+        child["payload"].update(attached_thread=True, forked_from_id=PARENT, forked_from_ordinal_exclusive=5)
+        abort = envelope("event_msg", {"type": "turn_aborted", "turn_id": "parent-turn", "reason": "interrupted"})
+        started = envelope("event_msg", {"type": "task_started", "turn_id": "turn-1", "model_context_window": 100000})
+        completed = envelope("event_msg", {"type": "task_complete", "turn_id": "turn-1", "last_agent_message": None})
+        self.write_rollout(THREAD, [child, abort, started, self.items[0], completed], start=5)
+        self.db.execute("UPDATE threads SET attached_thread_parent_id=?", (PARENT,))
+        self.capture()
+
+        result = self.run_restore()
+
+        self.assertEqual(result["rollouts"], 2)
+        self.assertEqual(result["items"], 1)
+        self.assertEqual(result["turns"], 1)
+        self.assertTrue(result["read_verified"])
+
     def test_creator_identity_nulls_and_pre_identity_schema_restore(self):
         self.capture()
         self.assertTrue(self.run_restore("null-identities")["read_verified"])
-        for field in ("creator_user_id", "creator_account_id"):
+        for field in ("attached_thread_parent_id", "creator_user_id", "creator_account_id"):
             self.db.execute('ALTER TABLE threads DROP COLUMN "' + field + '"')
         self.capture()
         result = self.run_restore("legacy-schema")
@@ -139,7 +165,7 @@ class RestoreTests(RestoreFixture, unittest.TestCase):
         self.assertEqual(plan["threads"][0]["metadata"]["name"], "indexed name")
 
     def test_legacy_thread_schema_and_index_name(self):
-        for field in ("creator_user_id", "creator_account_id"):
+        for field in ("attached_thread_parent_id", "creator_user_id", "creator_account_id"):
             self.db.execute('ALTER TABLE threads DROP COLUMN "' + field + '"')
         (self.home / "session_index.jsonl").write_text(json.dumps({"id": THREAD, "thread_name": "indexed name"}) + "\n")
         self.capture()
@@ -238,6 +264,17 @@ class RestoreTests(RestoreFixture, unittest.TestCase):
         self.write_rollout(THREAD, records)
         self.capture()
         self.assertEqual(self.run_restore()["turns"], 1)
+
+    def test_unfinished_turn_reads_as_interrupted_without_mutating_history(self):
+        started = envelope("event_msg", {"type": "task_started", "turn_id": "turn-1", "model_context_window": 100000})
+        self.write_rollout(THREAD, [meta("paginated"), started] + self.items)
+        self.capture()
+
+        result = self.run_restore()
+
+        self.assertTrue(result["read_verified"])
+        self.assertTrue(result["raw_unchanged"])
+        self.assertEqual(result["turns"], 1)
 
     def test_wrong_thread_head_and_legacy_mode_are_refused(self):
         parent = self.write_rollout(PARENT, [meta("paginated", PARENT)], identity=PARENT)

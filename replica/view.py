@@ -41,19 +41,28 @@ class View:
         CREATE INDEX IF NOT EXISTS journal_key ON journal(key,seq);
         CREATE INDEX IF NOT EXISTS journal_session ON journal(session,seq);
         """)
-        if not self.has_directory_journal():
+        if not self.directory_table_exists("directory_heads"):
             self.db.execute("BEGIN IMMEDIATE")
             with self.db:
-                self.db.execute("CREATE TABLE IF NOT EXISTS directory_journal(seq INTEGER PRIMARY KEY,key TEXT NOT NULL)")
-                # The old kind index can backfill directory entries without scanning the body rows.
-                self.db.execute("""INSERT OR IGNORE INTO directory_journal
-                    SELECT seq,key FROM journal WHERE kind IN ('thread','host')""")
-                self.db.execute("""CREATE TRIGGER IF NOT EXISTS append_directory_change
+                if not self.directory_table_exists("directory_journal"):
+                    self.db.execute("CREATE TABLE directory_journal(seq INTEGER PRIMARY KEY,key TEXT NOT NULL)")
+                    # The old kind index can backfill directory entries without scanning the body rows.
+                    self.db.execute("""INSERT INTO directory_journal
+                        SELECT seq,key FROM journal WHERE kind IN ('thread','host')""")
+                self.db.execute("CREATE TABLE IF NOT EXISTS directory_heads(key TEXT PRIMARY KEY,seq INTEGER NOT NULL)")
+                self.db.execute("""INSERT OR REPLACE INTO directory_heads
+                    SELECT key,max(seq) FROM directory_journal GROUP BY key""")
+                self.db.execute("DROP TRIGGER IF EXISTS append_directory_change")
+                self.db.execute("""CREATE TRIGGER append_directory_change
                     AFTER INSERT ON journal WHEN NEW.kind IN ('thread','host')
-                    BEGIN INSERT INTO directory_journal VALUES (NEW.seq,NEW.key); END""")
+                    BEGIN
+                      INSERT INTO directory_journal VALUES (NEW.seq,NEW.key);
+                      INSERT INTO directory_heads VALUES (NEW.key,NEW.seq)
+                        ON CONFLICT(key) DO UPDATE SET seq=excluded.seq;
+                    END""")
 
-    def has_directory_journal(self):
-        return self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='directory_journal'").fetchone() is not None
+    def directory_table_exists(self, name):
+        return self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
     def close(self):
         self.db.close()
@@ -78,8 +87,9 @@ class View:
     def feed(self, after=0, limit=100, snapshot=None, scope=None):
         self.db.execute("BEGIN")
         try:
-            maximum = self.seq() if snapshot is None else min(snapshot, self.seq())
-            directory = scope == "directory" and self.has_directory_journal()
+            latest = self.seq()
+            maximum = latest if snapshot is None else min(snapshot, latest)
+            directory = scope == "directory" and self.directory_table_exists("directory_journal")
             source = "directory_journal" if directory else "journal"
             bounds = f"FROM {source} j WHERE j.seq>? AND j.seq<=?"
             if scope == "directory" and not directory:
@@ -87,8 +97,19 @@ class View:
             if snapshot is not None:
                 bounds += " AND j.seq=(SELECT max(p.seq) FROM journal p WHERE p.key=j.key AND p.seq<=?)"
             args = (after, maximum, maximum, limit) if snapshot is not None else (after, maximum, limit)
-            if scope == "directory":
-                # Choose the bounded page from the directory index before reading payloads.
+            if directory and snapshot is not None and self.directory_table_exists("directory_heads"):
+                if maximum == latest:
+                    page = "SELECT seq FROM directory_heads WHERE seq>? ORDER BY seq LIMIT ?"
+                    args = (after, limit)
+                else:
+                    # Only keys changed after the watermark need to consult journal history.
+                    page = """SELECT d.seq FROM directory_heads h JOIN directory_journal d ON d.seq=
+                        CASE WHEN h.seq<=? THEN h.seq ELSE
+                            (SELECT max(p.seq) FROM journal p WHERE p.key=h.key AND p.seq<=?) END
+                        WHERE d.seq>? ORDER BY d.seq LIMIT ?"""
+                    args = (maximum, maximum, after, limit)
+                query = f"SELECT * FROM journal WHERE seq IN ({page}) ORDER BY seq"
+            elif scope == "directory":
                 query = f"SELECT * FROM journal WHERE seq IN (SELECT j.seq {bounds} ORDER BY j.seq LIMIT ?) ORDER BY seq"
             else:
                 query = f"SELECT j.* {bounds} ORDER BY j.seq LIMIT ?"

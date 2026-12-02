@@ -17,7 +17,7 @@ python3 -m replica --store /path/to/archive restore \
 
 输出目录必须尚不存在。已有目录即使包含相同历史或较短前缀，也会被拒绝；此命令不向已有原生 home 合并会话。
 
-支持的目标运行时由 [source.json](../adapters/official/source.json) 中的 `restore_tested_runtimes` 管理。源数据必须符合 [restore-schema.json](../adapters/official/restore-schema.json) 中的元数据列集合，或增加创建者身份字段之前的同一结构，并使用官方解码器支持的 `paginated` 记录。`creator_user_id` 和 `creator_account_id` 会通过官方元数据接口导入并回读核对；旧结构缺少这两个字段时，目标使用空值。旧版本留下的日志若已由原生程序迁移为这一格式，可以恢复。未知格式、缺失依赖、无法证明的历史头或不匹配的运行时会停止导入；归档和查看器内容保留。
+支持的目标运行时由 [source.json](../adapters/official/source.json) 中的 `restore_tested_runtimes` 管理。源数据必须符合 [restore-schema.json](../adapters/official/restore-schema.json) 中的元数据列集合，或增加附属会话父 ID、创建者身份字段之前的已知结构，并使用官方解码器支持的 `paginated` 记录。`attached_thread_parent_id`、`creator_user_id` 和 `creator_account_id` 会通过官方元数据接口导入并回读核对；旧结构缺少这些字段时，目标使用空值。附属会话保留父会话 ID 和必要的原始历史前缀，官方阅读只显示附属会话自己的历史。旧版本留下的日志若已由原生程序迁移为这一格式，可以恢复。未知格式、缺失依赖、无法证明的历史头或不匹配的运行时会停止导入；归档和查看器内容保留。
 
 ## 结果文件
 
@@ -44,7 +44,7 @@ python3 -m replica --store /path/to/archive restore \
 测试运行时必须显式选择，不使用自动更新的桌面二进制作为默认值。可将受支持版本安装到独立目录，例如：
 
 ```sh
-npm install --prefix .m6/restore-runtime --no-save @openai/codex@0.163.0
+npm install --prefix .m6/restore-runtime --no-save @openai/codex@0.172.0
 REPLICA_TEST_BINARY="$PWD/.m6/restore-runtime/node_modules/.bin/codex" python scripts/check.py --full
 ```
 

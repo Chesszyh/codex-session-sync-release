@@ -231,6 +231,7 @@ class GatewayTests(unittest.TestCase):
         self.addCleanup(view.close)
         with view.db:
             view.db.execute("DROP TRIGGER append_directory_change")
+            view.db.execute("DROP TABLE directory_heads")
             view.db.execute("DROP TABLE directory_journal")
             view.db.execute("CREATE INDEX journal_kind ON journal(kind,seq)")
         before = view.feed(snapshot=view.seq(), scope="directory")

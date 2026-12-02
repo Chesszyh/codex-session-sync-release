@@ -12,8 +12,13 @@ from .store import Store, durable_write, encode, ensure_directory
 SPEC = json.loads((ROOT / "adapters/official/source.json").read_text())
 SCHEMA = json.loads((ROOT / "adapters/official/restore-schema.json").read_text())
 IMPORTER = DECODER.with_name("replica_restore")
-LEGACY_THREAD_FIELDS = set(SCHEMA["threads"]) - {"creator_user_id", "creator_account_id"}
-
+THREAD_FIELDS = set(SCHEMA["threads"])
+PRE_ATTACHMENT_FIELDS = THREAD_FIELDS - {"attached_thread_parent_id"}
+SUPPORTED_THREAD_FIELDS = (
+    THREAD_FIELDS,
+    PRE_ATTACHMENT_FIELDS,
+    PRE_ATTACHMENT_FIELDS - {"creator_user_id", "creator_account_id"},
+)
 
 
 def source_plan(archive, origin, thread_id):
@@ -24,11 +29,14 @@ def source_plan(archive, origin, thread_id):
     inventory = archive.json(home["inventory_object"])
     metadata = inventory.get("metadata_after_capture", inventory["metadata"])
     for table, fields in metadata["schema"].items():
-        if table not in SCHEMA or (set(fields) != set(SCHEMA[table])
-                                  and not (table == "threads" and set(fields) == LEGACY_THREAD_FIELDS)):
+        if table == "threads":
+            supported = set(fields) in SUPPORTED_THREAD_FIELDS
+        else:
+            supported = table in SCHEMA and set(fields) == set(SCHEMA[table])
+        if not supported:
             raise RestoreRefused("unsupported source schema: " + table)
     thread_fields = set(metadata["schema"].get("threads", []))
-    if thread_fields not in (set(SCHEMA["threads"]), LEGACY_THREAD_FIELDS):
+    if thread_fields not in SUPPORTED_THREAD_FIELDS:
         raise RestoreRefused("thread schema is incomplete")
     row = archive.json(thread["metadata_object"])
     thread_name = row.pop("thread_name", None)
@@ -112,6 +120,11 @@ def project_expected(archive, plan, output):
                 records += 1
                 ordinal += 1
                 end = int(event["end"])
+                if event.get("attachedHistoryBoundary"):
+                    db.execute("DELETE FROM items")
+                    db.execute("DELETE FROM turns")
+                    position = 0
+                    continue
                 if meta.get("subagent_history_start_ordinal") is not None and int(event["ordinal"]) < int(meta["subagent_history_start_ordinal"]):
                     continue
                 for turn in event["removedTurns"]:

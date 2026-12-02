@@ -125,7 +125,13 @@ function App() {
       try {
         if (bootstrapDirectory) {
           if ((await progress(db)).phase === "snapshot") {
-            await synchronize(db, () => {}, { scope: "directory", signal: controller.signal });
+            await synchronize(
+              db,
+              (value: { directoryChanged: boolean }) => {
+                if (!stopped && value.directoryChanged) schedule();
+              },
+              { scope: "directory", signal: controller.signal },
+            );
             await refresh();
           }
           bootstrapDirectory = false;

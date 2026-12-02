@@ -67,6 +67,7 @@
     "originator",
     "daybreak_enabled",
     "creator_user_id",
+    "attached_thread_parent_id",
     "creator_account_id"
   ]
 }
